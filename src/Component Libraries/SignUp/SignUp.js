@@ -71,11 +71,21 @@ function SignUp({ users }) {
     }, []);
 
     const handleSocialLogin = async (provider) => {
+      let authConfig = {};
+      try {
+        const res = await fetch('/api/auth/config');
+        if (res.ok) {
+          authConfig = await res.json();
+        }
+      } catch (err) {
+        console.error('Failed to load OAuth config:', err);
+      }
+
       if (provider === 'google') {
         const rootUrl = 'https://accounts.google.com/o/oauth2/v2/auth';
         const options = {
           redirect_uri: window.location.origin,
-          client_id: '185798045507-mabt0pd37023l4vt0qupra8frgvsgmgm.apps.googleusercontent.com',
+          client_id: authConfig.googleClientId || process.env.REACT_APP_GOOGLE_CLIENT_ID || '',
           access_type: 'offline',
           response_type: 'code',
           prompt: 'consent',
@@ -94,7 +104,7 @@ function SignUp({ users }) {
         const rootUrl = 'https://www.facebook.com/v18.0/dialog/oauth';
         const options = {
           redirect_uri: window.location.origin,
-          client_id: process.env.REACT_APP_FACEBOOK_APP_ID || '1362513349344023',
+          client_id: authConfig.facebookAppId || process.env.REACT_APP_FACEBOOK_APP_ID || '1362513349344023',
           response_type: 'code',
           scope: 'email,public_profile',
           state: 'facebook',
@@ -110,7 +120,7 @@ function SignUp({ users }) {
         localStorage.setItem('twitter_code_verifier', codeVerifier);
         const options = {
           response_type: 'code',
-          client_id: 'YXBFWk9xdE5MMmt6ZkpiOHV4VFk6MTpjaQ',
+          client_id: authConfig.twitterClientId || process.env.REACT_APP_TWITTER_CLIENT_ID || 'YXBFWk9xdE5MMmt6ZkpiOHV4VFk6MTpjaQ',
           redirect_uri: window.location.origin,
           scope: 'users.read tweet.read offline.access',
           state: 'twitter',

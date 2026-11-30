@@ -1,6 +1,47 @@
-# Getting Started with Create React App
+# Otloha
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+Otloha is a React + Express web application for Quran recitation evaluation, supporting Admins, Teachers, and Students, along with email verification and social OAuth sign-in (Google, Facebook, and Twitter/X).
+
+## Prerequisites
+
+- Node.js (v18+ recommended)
+- npm
+
+## Installation
+
+Install the project dependencies:
+
+```bash
+npm ci --legacy-peer-deps
+```
+
+## Environment Configuration
+
+Copy `.env.example` to `.env` and fill in your credentials:
+
+```bash
+cp .env.example .env
+```
+
+### Environment Variables
+
+| Variable | Description |
+| --- | --- |
+| `SERVER_PORT` | Port for the Express backend server (default: `5000`) |
+| `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, `DB_NAME` | PostgreSQL database configuration |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_TOKEN_URI`, `GOOGLE_CLIENT_SECRET` | Google OAuth 2.0 credentials |
+| `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET`, `FACEBOOK_CLIENT_TOKEN` | Facebook OAuth credentials |
+| `TWITTER_CLIENT_ID`, `TWITTER_CLIENT_SECRET` | Twitter/X OAuth 2.0 Client ID and Client Secret |
+| `TWITTER_ACCESS_TOKEN` | Twitter/X OAuth 2.0 Access Token (used as fallback when code exchange is unavailable) |
+| `TWITTER_REFRESH_TOKEN` | Twitter/X OAuth 2.0 Refresh Token (used to automatically refresh expired access tokens) |
+| `EMAIL_USER`, `EMAIL_PASS` | Gmail/Nodemailer credentials for OTP and password reset emails |
+
+### Twitter/X OAuth Flow
+
+The `/api/auth/twitter-login` endpoint supports:
+1. Standard OAuth 2.0 PKCE authorization code exchange (`code` + `codeVerifier`) via `https://api.twitter.com/2/oauth2/token`.
+2. Fallback to `TWITTER_ACCESS_TOKEN` from `.env` if the code exchange does not return a token.
+3. Automatic token refresh using `TWITTER_REFRESH_TOKEN` when no access token is available or when Twitter returns `401 Unauthorized` for an expired access token.
 
 ## Available Scripts
 
@@ -8,63 +49,23 @@ In the project directory, you can run:
 
 ### `npm start`
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+Runs both the Express backend (`npm run server`) and the React development server (`react-scripts start`) concurrently.\
+Open [http://localhost:3000](http://localhost:3000) to view the app in your browser.
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+### `npm run server`
+
+Starts only the Express backend server (`node server.js`).
 
 ### `npm test`
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+Launches the test runner in interactive watch mode.
 
 ### `npm run build`
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
-
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
-
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+Builds the React frontend for production to the `build` folder.
 
 ### `npm run eject`
 
 **Note: this is a one-way operation. Once you `eject`, you can't go back!**
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
-
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
-
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
-
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+Ejects the Create React App configuration for full manual control over Webpack, Babel, and ESLint.

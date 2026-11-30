@@ -159,6 +159,15 @@ app.post('/api/auth/reset-password', (req, res) => {
   res.json({ success: true, email: payload.email });
 });
 
+// Public OAuth Client IDs (keeps frontend in sync with .env without exposing secrets)
+app.get('/api/auth/config', (req, res) => {
+  res.json({
+    googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+    facebookAppId: process.env.FACEBOOK_APP_ID || '',
+    twitterClientId: process.env.TWITTER_CLIENT_ID || '',
+  });
+});
+
 // Google OAuth Login / Code Exchange
 app.post('/api/auth/google-login', async (req, res) => {
   const { code } = req.body;
@@ -167,9 +176,10 @@ app.post('/api/auth/google-login', async (req, res) => {
   }
 
   const redirectUri = req.body.redirectUri || req.headers.origin || (req.get('host') && req.get('host').includes('localhost') ? 'http://localhost:3000' : 'https://otloha-app-185798045507.us-central1.run.app');
+  const tokenUri = process.env.GOOGLE_TOKEN_URI || 'https://oauth2.googleapis.com/token';
 
   try {
-    const tokenRes = await fetch(process.env.GOOGLE_TOKEN_URI || 'https://oauth2.googleapis.com/token', {
+    let tokenRes = await fetch(tokenUri, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -182,6 +192,27 @@ app.post('/api/auth/google-login', async (req, res) => {
         grant_type: 'authorization_code',
       }),
     });
+
+    // If token exchange failed, try alternate redirectUri (toggle trailing slash)
+    if (!tokenRes.ok) {
+      const altRedirectUri = redirectUri.endsWith('/') ? redirectUri.slice(0, -1) : `${redirectUri}/`;
+      const altTokenRes = await fetch(tokenUri, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          code,
+          client_id: process.env.GOOGLE_CLIENT_ID || '',
+          client_secret: process.env.GOOGLE_CLIENT_SECRET || '',
+          redirect_uri: altRedirectUri,
+          grant_type: 'authorization_code',
+        }),
+      });
+      if (altTokenRes.ok) {
+        tokenRes = altTokenRes;
+      }
+    }
 
     if (!tokenRes.ok) {
       const errorText = await tokenRes.text();
@@ -346,47 +377,152 @@ app.post('/api/auth/facebook-data-deletion', (req, res) => {
 });
 
 
-// Twitter OAuth Login / Code Exchange
-app.post('/api/auth/twitter-login', async (req, res) => {
-  const { code, codeVerifier } = req.body;
-  if (!code || !codeVerifier) {
-    return res.status(400).json({ error: 'Code and codeVerifier are required' });
-  }
+// Twitter OAuth Login / Code Exchange with Access & Refresh Token support
+let twitterAccessToken = process.env.TWITTER_ACCESS_TOKEN || null;
+let twitterRefreshToken = process.env.TWITTER_REFRESH_TOKEN || null;
 
-  const redirectUri = req.body.redirectUri || req.headers.origin || (req.get('host') && req.get('host').includes('localhost') ? 'http://localhost:3000' : 'https://otloha-app-185798045507.us-central1.run.app');
+function getTwitterAuthHeader() {
+  return 'Basic ' + Buffer.from(`${process.env.TWITTER_CLIENT_ID || ''}:${process.env.TWITTER_CLIENT_SECRET || ''}`).toString('base64');
+}
+
+async function refreshTwitterAccessToken(refreshToken) {
+  if (!refreshToken) return null;
 
   try {
-    const authHeader = 'Basic ' + Buffer.from(`${process.env.TWITTER_CLIENT_ID || ''}:${process.env.TWITTER_CLIENT_SECRET || ''}`).toString('base64');
-
-    const tokenRes = await fetch('https://api.twitter.com/2/oauth2/token', {
+    const refreshRes = await fetch('https://api.twitter.com/2/oauth2/token', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
-        'Authorization': authHeader,
+        'Authorization': getTwitterAuthHeader(),
       },
       body: new URLSearchParams({
-        code,
-        grant_type: 'authorization_code',
-        redirect_uri: redirectUri,
-        code_verifier: codeVerifier,
+        refresh_token: refreshToken,
+        grant_type: 'refresh_token',
+        client_id: process.env.TWITTER_CLIENT_ID || '',
       }),
     });
 
-    if (!tokenRes.ok) {
-      const errorText = await tokenRes.text();
-      console.error('Twitter token exchange error:', errorText);
-      return res.status(tokenRes.status).json({ error: 'Failed to exchange Twitter code' });
+    if (!refreshRes.ok) {
+      const errorText = await refreshRes.text();
+      console.error('Twitter token refresh error:', errorText);
+      return null;
     }
 
-    const tokenData = await tokenRes.json();
+    const tokenData = await refreshRes.json();
+    if (tokenData.access_token) {
+      twitterAccessToken = tokenData.access_token;
+    }
+    if (tokenData.refresh_token) {
+      twitterRefreshToken = tokenData.refresh_token;
+    }
+    return tokenData.access_token || null;
+  } catch (err) {
+    console.error('Twitter token refresh request error:', err);
+    return null;
+  }
+}
 
-    const profileRes = await fetch('https://api.twitter.com/2/users/me?user.fields=profile_image_url,description', {
+app.post('/api/auth/twitter-login', async (req, res) => {
+  const { code, codeVerifier, redirectUri: clientRedirectUri, refreshToken: clientRefreshToken } = req.body;
+
+  let accessToken = null;
+  let activeRefreshToken = clientRefreshToken || twitterRefreshToken || process.env.TWITTER_REFRESH_TOKEN || null;
+  const redirectUri = clientRedirectUri || req.headers.origin || (req.get('host') && req.get('host').includes('localhost') ? 'http://localhost:3000' : 'https://otloha-app-185798045507.us-central1.run.app');
+  const authHeader = getTwitterAuthHeader();
+
+  // Try exchanging authorization code with Twitter OAuth 2.0
+  if (code && codeVerifier) {
+    try {
+      let tokenRes = await fetch('https://api.twitter.com/2/oauth2/token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Authorization': authHeader,
+        },
+        body: new URLSearchParams({
+          code,
+          grant_type: 'authorization_code',
+          redirect_uri: redirectUri,
+          code_verifier: codeVerifier,
+        }),
+      });
+
+      // If token exchange failed, try alternate redirectUri (toggle trailing slash)
+      if (!tokenRes.ok) {
+        const altRedirectUri = redirectUri.endsWith('/') ? redirectUri.slice(0, -1) : `${redirectUri}/`;
+        const altTokenRes = await fetch('https://api.twitter.com/2/oauth2/token', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Authorization': authHeader,
+          },
+          body: new URLSearchParams({
+            code,
+            grant_type: 'authorization_code',
+            redirect_uri: altRedirectUri,
+            code_verifier: codeVerifier,
+          }),
+        });
+        if (altTokenRes.ok) {
+          tokenRes = altTokenRes;
+        }
+      }
+
+      if (tokenRes.ok) {
+        const tokenData = await tokenRes.json();
+        accessToken = tokenData.access_token || null;
+        if (tokenData.refresh_token) {
+          activeRefreshToken = tokenData.refresh_token;
+        }
+      } else {
+        const errorText = await tokenRes.text();
+        console.error('Twitter token exchange error:', errorText);
+      }
+    } catch (err) {
+      console.error('Twitter token exchange request error:', err);
+    }
+  }
+
+  // Fallback to configured TWITTER_ACCESS_TOKEN from .env if needed
+  if (!accessToken && (twitterAccessToken || process.env.TWITTER_ACCESS_TOKEN)) {
+    console.log('Using configured TWITTER_ACCESS_TOKEN from environment');
+    accessToken = twitterAccessToken || process.env.TWITTER_ACCESS_TOKEN;
+  }
+
+  // If still no access token, attempt refreshing via TWITTER_REFRESH_TOKEN
+  if (!accessToken && activeRefreshToken) {
+    console.log('Refreshing Twitter access token using refresh token');
+    accessToken = await refreshTwitterAccessToken(activeRefreshToken);
+  }
+
+  if (!accessToken) {
+    return res.status(400).json({ error: 'Failed to obtain Twitter access token' });
+  }
+
+  try {
+    let profileRes = await fetch('https://api.twitter.com/2/users/me?user.fields=profile_image_url,description', {
       headers: {
-        Authorization: `Bearer ${tokenData.access_token}`,
+        Authorization: `Bearer ${accessToken}`,
       },
     });
 
+    // If the access token is expired (401), refresh it using the refresh token and retry once
+    if (profileRes.status === 401 && activeRefreshToken) {
+      console.log('Twitter access token expired, refreshing with TWITTER_REFRESH_TOKEN');
+      const refreshedToken = await refreshTwitterAccessToken(activeRefreshToken);
+      if (refreshedToken) {
+        accessToken = refreshedToken;
+        profileRes = await fetch('https://api.twitter.com/2/users/me?user.fields=profile_image_url,description', {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        });
+      }
+    }
+
     if (!profileRes.ok) {
+      const errorText = await profileRes.text();
+      console.error('Twitter profile fetch error:', errorText);
       return res.status(profileRes.status).json({ error: 'Failed to fetch Twitter profile' });
     }
 
